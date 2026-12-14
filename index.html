@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Old West Durham map</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  :root { --fg:#1f2328; --muted:#5b636d; --bg:#fff; --line:#d8dde3; --accent:#2f6fb3; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: var(--fg); }
+  #map { position: absolute; inset: 0; }
+  .panel { position: absolute; top: 12px; left: 12px; width: 290px; max-height: calc(100% - 24px); overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 16px rgba(0,0,0,.12); padding: 14px; z-index: 2; }
+  .panel h1 { font-size: 18px; margin: 0 0 4px; }
+  .panel p { margin: 4px 0; color: var(--muted); font-size: 13px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 10px 0; }
+  .stat { background: #f5f7f9; border-radius: 8px; padding: 6px; text-align: center; }
+  .stat b { display: block; font-size: 17px; }
+  .stat span { font-size: 11px; color: var(--muted); }
+  label.h { display: block; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 12px 0 4px; }
+  select, input[type=range] { width: 100%; }
+  select { padding: 6px; border-radius: 6px; border: 1px solid var(--line); font: inherit; background: #fff; }
+  .chk { display: flex; align-items: center; gap: 6px; margin: 4px 0; font-size: 13px; }
+  .legend { list-style: none; padding: 0; margin: 6px 0 0; font-size: 12px; }
+  .legend li { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+  .sw { width: 12px; height: 12px; border-radius: 3px; flex: none; border: 1px solid rgba(0,0,0,.15); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; border: 1px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
+  .foot { margin-top: 12px; font-size: 11px; color: var(--muted); }
+  .toggle { display: none; }
+  .maplibregl-popup-content { font-size: 13px; max-width: 280px; }
+  .pop-t { font-weight: 600; margin-bottom: 2px; }
+  .pop-s { color: var(--muted); }
+  .pop-q { font-style: italic; margin: 6px 0; }
+  @media (max-width: 640px) {
+    .panel { width: auto; right: 12px; max-height: 55%; }
+    .panel.closed .body { display: none; }
+    .toggle { display: inline-block; float: right; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 2px 8px; font: inherit; }
+  }
+</style>
+</head>
+<body>
+<div id="map" role="region" aria-label="Map of Old West Durham"></div>
+<div class="panel" id="panel">
+  <button class="toggle" id="toggle" type="button" aria-expanded="true">Hide</button>
+  <h1>Old West Durham</h1>
+  <div class="body">
+    <p>Every parcel inside the neighborhood association's bylaws boundary: Englewood Ave, Broad St, the railroad south of Main St, and Hillandale Rd.</p>
+    <div class="stats">
+      <div class="stat"><b id="s-parcels">—</b><span>parcels</span></div>
+      <div class="stat"><b id="s-homes">—</b><span>est. homes</span></div>
+      <div class="stat"><b id="s-owner">—</b><span>owner-occupied</span></div>
+    </div>
+
+    <label class="h" for="basemap">Basemap</label>
+    <select id="basemap">
+      <option value="light">Light streets</option>
+      <option value="osm">OpenStreetMap</option>
+      <option value="aerial">Aerial (NC OneMap)</option>
+    </select>
+
+    <label class="h" for="theme">Color parcels by</label>
+    <select id="theme">
+      <option value="use">Land use</option>
+      <option value="occ">Owner-occupied</option>
+      <option value="value">Assessed value (homes only)</option>
+      <option value="tenure">Years with current owner</option>
+      <option value="none">Outlines only</option>
+    </select>
+    <ul class="legend" id="legend"></ul>
+
+    <label class="h" for="opacity">Parcel color strength</label>
+    <input type="range" id="opacity" min="0" max="100" value="65" aria-label="Parcel color strength">
+
+    <label class="h">Show</label>
+    <label class="chk"><input type="checkbox" id="show-biz" checked> Businesses</label>
+    <label class="chk"><input type="checkbox" id="show-hist" checked> Neighborhood stories</label>
+    <label class="chk"><input type="checkbox" id="show-bound" checked> Neighborhood boundary</label>
+    <ul class="legend" id="legend-pts"></ul>
+
+    <div class="foot" id="foot">
+      Parcels: Durham County Tax Administration, downloaded Dec 14, 2026. Boundary is a draft drawn from bylaws Article II.
+      Owner-occupied means the tax bill goes to the property itself. Years with current owner uses the deed date; county records begin in 1997.
+      Stories: <a href="https://vimeo.com/1226474535" target="_blank" rel="noopener">West Durham Remembered</a>, Jim Bock with John Schelp, July 15, 2026.
+    </div>
+  </div>
+</div>
+
+<script>
+const C = {
+  use: { 'Single-family': '#4e79a7', 'Duplex / multi': '#f28e2b', 'Condo': '#b07aa1', 'Commercial': '#e15759', 'Vacant': '#bab0ac', 'Other': '#bab0ac' },
+  occ: { 'Owner-occupied': '#4e79a7', 'Owner lives elsewhere': '#f28e2b' },
+  value: ['#deebf7', '#9ecae1', '#6baed6', '#3182bd', '#08519c'],
+  tenure: ['#fde0c5', '#f8a46b', '#d9622b', '#8c2d04'],
+  biz: { 'Shops & services': '#e15759', 'Food & drink': '#ff9d9a', 'Office': '#76b7b2', 'Parking': '#9c9c9c', 'Auto': '#59a14f', 'Apartments': '#b07aa1', 'Civic': '#edc948', 'Utility & storage': '#7f7f7f' },
+  muted: '#d9d9d9',
+};
+const TENURE = ['Since 2017', '2007–2016', '1997–2006', '1997 or earlier'];
+let META = null;
+
+const STYLE = 'https://tiles.openfreemap.org/styles/positron';
+const map = new maplibregl.Map({
+  container: 'map',
+  style: STYLE,
+  center: [-78.9265, 36.0109],
+  zoom: 15.2,
+  minZoom: 12,
+  maxZoom: 20,
+  attributionControl: { compact: true },
+});
+map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), 'top-right');
+map.addControl(new maplibregl.ScaleControl({ unit: 'imperial' }), 'bottom-right');
+map.addControl(new maplibregl.FullscreenControl(), 'top-right');
+
+function fillColor(theme) {
+  if (theme === 'use') return ['match', ['get', 'use'], ...Object.entries(C.use).flat(), C.muted];
+  if (theme === 'occ') return ['match', ['get', 'occupancy'], ...Object.entries(C.occ).flat(), C.muted];
+  if (theme === 'value') return ['match', ['get', 'vbin'], 0, C.value[0], 1, C.value[1], 2, C.value[2], 3, C.value[3], 4, C.value[4], C.muted];
+  if (theme === 'tenure') return ['match', ['get', 'tbin'], 0, C.tenure[0], 1, C.tenure[1], 2, C.tenure[2], 3, C.tenure[3], C.muted];
+  return 'rgba(0,0,0,0)';
+}
+
+function legend(theme) {
+  const ul = document.getElementById('legend');
+  ul.replaceChildren();
+  const add = (color, text) => {
+    const li = document.createElement('li');
+    const sw = document.createElement('span');
+    sw.className = 'sw'; sw.style.background = color;
+    li.append(sw, document.createTextNode(text));
+    ul.append(li);
+  };
+  if (theme === 'use') { ['Single-family', 'Duplex / multi', 'Condo', 'Commercial'].forEach((k) => add(C.use[k], k)); add(C.muted, 'Vacant / other'); }
+  if (theme === 'occ') { Object.entries(C.occ).forEach(([k, v]) => add(v, k)); add(C.muted, 'Not residential'); }
+  if (theme === 'value' && META) { const b = META.value_breaks; C.value.forEach((c, i) => add(c, b[i] + '–' + b[i + 1])); add(C.muted, 'Not residential'); }
+  if (theme === 'tenure') { C.tenure.forEach((c, i) => add(c, TENURE[i])); }
+}
+
+function pointLegend() {
+  const ul = document.getElementById('legend-pts');
+  ul.replaceChildren();
+  const add = (color, text) => {
+    const li = document.createElement('li');
+    const d = document.createElement('span');
+    d.className = 'dot'; d.style.background = color;
+    li.append(d, document.createTextNode(text));
+    ul.append(li);
+  };
+  if (document.getElementById('show-biz').checked) Object.entries(C.biz).forEach(([k, v]) => add(v, k));
+  if (document.getElementById('show-hist').checked) add('#1b7837', 'Neighborhood story');
+}
+
+function firstSymbolId() {
+  const layers = map.getStyle().layers;
+  const s = layers.find((l) => l.type === 'symbol');
+  return s ? s.id : undefined;
+}
+
+function popup(lngLat, nodes) {
+  const div = document.createElement('div');
+  nodes.forEach(([cls, text, href]) => {
+    if (!text) return;
+    const el = document.createElement(href ? 'a' : 'div');
+    el.className = cls; el.textContent = text;
+    if (href) { el.href = href; el.target = '_blank'; el.rel = 'noopener'; el.style.display = 'block'; }
+    div.append(el);
+  });
+  new maplibregl.Popup({ maxWidth: '300px' }).setLngLat(lngLat).setDOMContent(div).addTo(map);
+}
+const money = (v) => (v || v === 0 ? '$' + Number(v).toLocaleString('en-US') : '');
+
+map.on('load', async () => {
+  const [parcels, boundary, parks, biz, hist, meta] = await Promise.all(
+    ['parcels', 'boundary', 'parks', 'businesses', 'history', 'meta'].map((n) => fetch('data/' + n + (n === 'meta' ? '.json' : '.geojson')).then((r) => r.json()))
+  );
+  META = meta;
+  document.getElementById('s-parcels').textContent = meta.counts.parcels.toLocaleString('en-US');
+  document.getElementById('s-homes').textContent = meta.counts.homes.toLocaleString('en-US');
+  document.getElementById('s-owner').textContent = meta.counts.owner_pct + '%';
+
+  const below = firstSymbolId();
+  map.addSource('osm', { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, maxzoom: 19, attribution: '© OpenStreetMap contributors' });
+  map.addSource('aerial', { type: 'raster', tileSize: 256, maxzoom: 20,
+    tiles: ['https://services.gis.nc.gov/secure/rest/services/Imagery/Orthoimagery_Latest/ImageServer/exportImage?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256,256&format=jpg&f=image'],
+    attribution: 'Imagery: NC Orthoimagery Program, NC OneMap' });
+  map.addLayer({ id: 'osm', type: 'raster', source: 'osm', layout: { visibility: 'none' } }, below);
+  map.addLayer({ id: 'aerial', type: 'raster', source: 'aerial', layout: { visibility: 'none' } }, below);
+
+  map.addSource('parks', { type: 'geojson', data: parks });
+  map.addLayer({ id: 'parks', type: 'fill', source: 'parks', paint: { 'fill-color': '#5aae61', 'fill-opacity': 0.55 } }, below);
+
+  map.addSource('parcels', { type: 'geojson', data: parcels, promoteId: 'id' });
+  map.addLayer({ id: 'parcel-fill', type: 'fill', source: 'parcels', paint: { 'fill-color': fillColor('use'), 'fill-opacity': 0.65 } }, below);
+  map.addLayer({ id: 'parcel-line', type: 'line', source: 'parcels', paint: { 'line-color': '#ffffff', 'line-width': ['interpolate', ['linear'], ['zoom'], 14, 0.2, 18, 1.2] } }, below);
+  map.addLayer({ id: 'parcel-hover', type: 'line', source: 'parcels', paint: { 'line-color': '#111', 'line-width': 2, 'line-opacity': ['case', ['boolean', ['feature-state', 'hover'], false], 1, 0] } }, below);
+
+  map.addSource('boundary', { type: 'geojson', data: boundary });
+  map.addLayer({ id: 'boundary', type: 'line', source: 'boundary', paint: { 'line-color': '#111', 'line-width': 2.2, 'line-dasharray': [3, 2] } });
+
+  map.addSource('biz', { type: 'geojson', data: biz });
+  map.addLayer({ id: 'biz', type: 'circle', source: 'biz', paint: {
+    'circle-color': ['match', ['get', 'cat'], ...Object.entries(C.biz).flat(), '#999'],
+    'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 2.5, 17, 6, 19, 9],
+    'circle-stroke-color': '#fff', 'circle-stroke-width': 1.2 } });
+  map.addLayer({ id: 'biz-label', type: 'symbol', source: 'biz', minzoom: 17.5, layout: {
+    'text-field': ['get', 'cat'], 'text-size': 11, 'text-offset': [0, 1.2], 'text-anchor': 'top', 'text-font': ['Noto Sans Regular'], 'text-optional': true },
+    paint: { 'text-color': '#333', 'text-halo-color': '#fff', 'text-halo-width': 1.2 } });
+
+  map.addSource('hist', { type: 'geojson', data: hist });
+  map.addLayer({ id: 'hist', type: 'circle', source: 'hist', paint: {
+    'circle-color': '#1b7837', 'circle-radius': ['interpolate', ['linear'], ['zoom'], 14, 5, 18, 10], 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
+  map.addLayer({ id: 'hist-label', type: 'symbol', source: 'hist', minzoom: 15.5, layout: {
+    'text-field': ['get', 'title'], 'text-size': 12, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-font': ['Noto Sans Bold'], 'text-max-width': 10, 'text-optional': true },
+    paint: { 'text-color': '#1b5e2a', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
+
+  legend('use');
+  pointLegend();
+  const b = new maplibregl.LngLatBounds();
+  boundary.features[0].geometry.coordinates[0].forEach((c) => b.extend(c));
+  map.fitBounds(b, { padding: { top: 40, bottom: 40, left: window.innerWidth > 640 ? 330 : 20, right: 40 }, duration: 0 });
+
+  let hoverId = null;
+  map.on('mousemove', 'parcel-fill', (e) => {
+    map.getCanvas().style.cursor = 'pointer';
+    const id = e.features[0].id;
+    if (hoverId !== null && hoverId !== id) map.setFeatureState({ source: 'parcels', id: hoverId }, { hover: false });
+    hoverId = id;
+    map.setFeatureState({ source: 'parcels', id }, { hover: true });
+  });
+  map.on('mouseleave', 'parcel-fill', () => {
+    map.getCanvas().style.cursor = '';
+    if (hoverId !== null) map.setFeatureState({ source: 'parcels', id: hoverId }, { hover: false });
+    hoverId = null;
+  });
+  ['biz', 'hist'].forEach((id) => {
+    map.on('mouseenter', id, () => (map.getCanvas().style.cursor = 'pointer'));
+    map.on('mouseleave', id, () => (map.getCanvas().style.cursor = ''));
+  });
+
+  map.on('click', (e) => {
+    const hit = map.queryRenderedFeatures(e.point, { layers: ['hist', 'biz', 'parcel-fill'].filter((l) => map.getLayoutProperty(l, 'visibility') !== 'none') });
+    if (!hit.length) return;
+    const f = hit[0], p = f.properties;
+    if (f.layer.id === 'hist') {
+      popup(e.lngLat, [['pop-t', p.title], ['pop-q', p.quote], ['pop-s', p.note], ['pop-s', p.source], ['', 'Watch the interview', p.url]]);
+    } else if (f.layer.id === 'biz') {
+      popup(e.lngLat, [['pop-t', p.address || 'No street address'], ['pop-s', p.cat], ['pop-s', 'County class: ' + p.land_class]]);
+    } else {
+      popup(e.lngLat, [
+        ['pop-t', p.address || 'No street address'],
+        ['pop-s', p.use + (p.occupancy ? ' · ' + p.occupancy : '')],
+        ['pop-s', p.value ? 'Assessed ' + money(p.value) : ''],
+        ['pop-s', p.sale_date ? 'Last sold ' + p.sale_date.slice(0, 4) + ' for ' + money(p.sale_price) : ''],
+        ['pop-s', p.owner_since ? (p.owner_since === '1997-01-01' ? 'Current owner since 1997 or earlier' : 'Current owner since ' + p.owner_since.slice(0, 4)) : ''],
+        ['pop-s', p.zoning ? 'Zoning ' + p.zoning : ''],
+        ['pop-s', p.note],
+      ]);
+    }
+  });
+});
+
+document.getElementById('basemap').addEventListener('change', (e) => {
+  const v = e.target.value;
+  map.setLayoutProperty('osm', 'visibility', v === 'osm' ? 'visible' : 'none');
+  map.setLayoutProperty('aerial', 'visibility', v === 'aerial' ? 'visible' : 'none');
+});
+document.getElementById('theme').addEventListener('change', (e) => {
+  map.setPaintProperty('parcel-fill', 'fill-color', fillColor(e.target.value));
+  legend(e.target.value);
+});
+document.getElementById('opacity').addEventListener('input', (e) => {
+  map.setPaintProperty('parcel-fill', 'fill-opacity', e.target.value / 100);
+});
+const vis = (ids, on) => ids.forEach((id) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'));
+document.getElementById('show-biz').addEventListener('change', (e) => { vis(['biz', 'biz-label'], e.target.checked); pointLegend(); });
+document.getElementById('show-hist').addEventListener('change', (e) => { vis(['hist', 'hist-label'], e.target.checked); pointLegend(); });
+document.getElementById('show-bound').addEventListener('change', (e) => vis(['boundary'], e.target.checked));
+document.getElementById('toggle').addEventListener('click', (e) => {
+  const p = document.getElementById('panel');
+  p.classList.toggle('closed');
+  const open = !p.classList.contains('closed');
+  e.target.textContent = open ? 'Hide' : 'Show';
+  e.target.setAttribute('aria-expanded', String(open));
+});
+</script>
+</body>
+</html>
