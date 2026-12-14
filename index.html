@@ -76,6 +76,8 @@
     <label class="chk"><input type="checkbox" id="show-biz" checked> Businesses</label>
     <label class="chk"><input type="checkbox" id="show-hist" checked> Neighborhood stories</label>
     <label class="chk"><input type="checkbox" id="show-bound" checked> Neighborhood boundary</label>
+    <label class="chk"><input type="checkbox" id="show-police"> Police reports by block (90 days)</label>
+    <ul class="legend" id="legend-police" hidden></ul>
     <ul class="legend" id="legend-pts"></ul>
 
     <div class="foot" id="foot">
@@ -88,6 +90,7 @@
 
 <script>
 const C = {
+  police: [['None reported', '#c9c9c9'], ['1', '#fdcc8a'], ['2–3', '#fc8d59'], ['4–6', '#e34a33'], ['7 or more', '#b30000']],
   use: { 'Single-family': '#4e79a7', 'Duplex / multi': '#f28e2b', 'Condo': '#b07aa1', 'Commercial': '#e15759', 'Vacant': '#bab0ac', 'Other': '#bab0ac' },
   occ: { 'Owner-occupied': '#4e79a7', 'Owner lives elsewhere': '#f28e2b' },
   value: ['#deebf7', '#9ecae1', '#6baed6', '#3182bd', '#08519c'],
@@ -213,6 +216,23 @@ map.on('load', async () => {
     'text-field': ['get', 'title'], 'text-size': 12, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-font': ['Noto Sans Bold'], 'text-max-width': 10, 'text-optional': true },
     paint: { 'text-color': '#1b5e2a', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
 
+  const police = await fetch('data/incident_blocks.geojson').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (police) {
+    map.addSource('police', { type: 'geojson', data: police });
+    map.addLayer({ id: 'police', type: 'line', source: 'police', layout: { visibility: document.getElementById('show-police').checked ? 'visible' : 'none', 'line-cap': 'round' }, paint: {
+      'line-color': ['step', ['get', 'n90'], C.police[0][1], 1, C.police[1][1], 2, C.police[2][1], 4, C.police[3][1], 7, C.police[4][1]],
+      'line-width': ['interpolate', ['linear'], ['zoom'], 14, ['case', ['>', ['get', 'n90'], 0], 4, 2], 18, ['case', ['>', ['get', 'n90'], 0], 12, 5]],
+      'line-opacity': 0.9 } }, 'boundary');
+    map.on('mouseenter', 'police', () => (map.getCanvas().style.cursor = 'pointer'));
+    map.on('mouseleave', 'police', () => (map.getCanvas().style.cursor = ''));
+    const ul = document.getElementById('legend-police');
+    ul.hidden = !document.getElementById('show-police').checked;
+    ul.innerHTML = C.police.map(([label, c]) => `<li><span class="sw" style="background:${c};height:5px"></span>${label}</li>`).join('')
+      + `<li style="color:#666">Durham PD reports, updated ${police.metadata.updated}. Located to the hundred block only.</li>`;
+  } else {
+    document.getElementById('show-police').closest('label').hidden = true;
+  }
+
   legend('use');
   pointLegend();
   const b = new maplibregl.LngLatBounds();
@@ -238,11 +258,16 @@ map.on('load', async () => {
   });
 
   map.on('click', (e) => {
-    const hit = map.queryRenderedFeatures(e.point, { layers: ['hist', 'biz', 'parcel-fill'].filter((l) => map.getLayoutProperty(l, 'visibility') !== 'none') });
+    const hit = map.queryRenderedFeatures(e.point, { layers: ['hist', 'biz', 'police', 'parcel-fill'].filter((l) => map.getLayer(l)).filter((l) => map.getLayoutProperty(l, 'visibility') !== 'none') });
     if (!hit.length) return;
     const f = hit[0], p = f.properties;
     if (f.layer.id === 'hist') {
       popup(e.lngLat, [['pop-t', p.title], ['pop-q', p.quote], ['pop-s', p.note], ['pop-s', p.source], ['', 'Watch the interview', p.url]]);
+    } else if (f.layer.id === 'police') {
+      popup(e.lngLat, [['pop-t', p.block + ' block'],
+        ['pop-s', p.n90 + ' police report' + (p.n90 === 1 ? '' : 's') + ' in 90 days' + (p.n30 ? ' (' + p.n30 + ' in the last 30)' : '')],
+        ['pop-s', p.serious90 ? p.serious90 + ' serious (robbery, burglary, aggravated assault, weapons and similar)' : ''],
+        ['pop-s', p.top], ['pop-s', 'Durham PD reports are located to the hundred block, not a specific address.']]);
     } else if (f.layer.id === 'biz') {
       popup(e.lngLat, [['pop-t', p.address || 'No street address'], ['pop-s', p.cat], ['pop-s', 'County class: ' + p.land_class]]);
     } else {
@@ -274,6 +299,7 @@ document.getElementById('opacity').addEventListener('input', (e) => {
 const vis = (ids, on) => ids.forEach((id) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none'));
 document.getElementById('show-biz').addEventListener('change', (e) => { vis(['biz', 'biz-label'], e.target.checked); pointLegend(); });
 document.getElementById('show-hist').addEventListener('change', (e) => { vis(['hist', 'hist-label'], e.target.checked); pointLegend(); });
+document.getElementById('show-police').addEventListener('change', (e) => { vis(['police'], e.target.checked); document.getElementById('legend-police').hidden = !e.target.checked; });
 document.getElementById('show-bound').addEventListener('change', (e) => vis(['boundary'], e.target.checked));
 document.getElementById('toggle').addEventListener('click', (e) => {
   const p = document.getElementById('panel');
