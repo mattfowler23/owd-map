@@ -76,6 +76,7 @@
     <label class="chk"><input type="checkbox" id="show-biz" checked> Businesses</label>
     <label class="chk"><input type="checkbox" id="show-hist" checked> Neighborhood stories</label>
     <label class="chk"><input type="checkbox" id="show-bound" checked> Neighborhood boundary</label>
+    <label class="chk"><input type="checkbox" id="show-nb" checked> Watts-Hillandale (historic district)</label>
     <label class="chk"><input type="checkbox" id="show-police"> Police reports by block (90 days)</label>
     <ul class="legend" id="legend-police" hidden></ul>
     <ul class="legend" id="legend-pts"></ul>
@@ -216,6 +217,24 @@ map.on('load', async () => {
     'text-field': ['get', 'title'], 'text-size': 12, 'text-offset': [0, 1.3], 'text-anchor': 'top', 'text-font': ['Noto Sans Bold'], 'text-max-width': 10, 'text-optional': true },
     paint: { 'text-color': '#1b5e2a', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
 
+  const nb = await fetch('data/neighbors.geojson').then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  if (nb) {
+    const on = document.getElementById('show-nb').checked ? 'visible' : 'none';
+    map.addSource('nb', { type: 'geojson', data: nb });
+    map.addLayer({ id: 'nb-fill', type: 'fill', source: 'nb', layout: { visibility: on }, paint: { 'fill-color': '#5e7fa8', 'fill-opacity': 0.08 } }, 'boundary');
+    map.addLayer({ id: 'nb-line', type: 'line', source: 'nb', layout: { visibility: on }, paint: { 'line-color': '#5e7fa8', 'line-width': 2, 'line-dasharray': [1, 1.5] } }, 'boundary');
+    map.addLayer({ id: 'nb-label', type: 'symbol', source: 'nb', layout: { visibility: on,
+      'text-field': ['upcase', ['get', 'name']], 'text-size': 13, 'text-letter-spacing': 0.2, 'text-font': ['Noto Sans Bold'] },
+      paint: { 'text-color': '#4a6a92', 'text-halo-color': '#fff', 'text-halo-width': 1.5 } });
+    map.on('click', 'nb-fill', (e) => {
+      if (map.queryRenderedFeatures(e.point, { layers: ['parcel-fill'] }).length) return;
+      const p = e.features[0].properties;
+      new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>${p.name}</b><br>${p.kind}<br><a href="${p.url}" target="_blank" rel="noopener">City ordinance</a><br><span style="color:#666">Historic-district boundary; the neighborhood association's area may differ.</span>`).addTo(map);
+    });
+  } else {
+    document.getElementById('show-nb').closest('label').hidden = true;
+  }
+
   const police = await fetch('data/incident_blocks.geojson').then((r) => (r.ok ? r.json() : null)).catch(() => null);
   if (police) {
     map.addSource('police', { type: 'geojson', data: police });
@@ -301,6 +320,7 @@ document.getElementById('show-biz').addEventListener('change', (e) => { vis(['bi
 document.getElementById('show-hist').addEventListener('change', (e) => { vis(['hist', 'hist-label'], e.target.checked); pointLegend(); });
 document.getElementById('show-police').addEventListener('change', (e) => { vis(['police'], e.target.checked); document.getElementById('legend-police').hidden = !e.target.checked; });
 document.getElementById('show-bound').addEventListener('change', (e) => vis(['boundary'], e.target.checked));
+document.getElementById('show-nb').addEventListener('change', (e) => vis(['nb-fill', 'nb-line', 'nb-label'], e.target.checked));
 document.getElementById('toggle').addEventListener('click', (e) => {
   const p = document.getElementById('panel');
   p.classList.toggle('closed');
