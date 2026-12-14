@@ -76,7 +76,7 @@
     <label class="chk"><input type="checkbox" id="show-biz" checked> Businesses</label>
     <label class="chk"><input type="checkbox" id="show-hist" checked> Neighborhood stories</label>
     <label class="chk"><input type="checkbox" id="show-bound" checked> Neighborhood boundary</label>
-    <label class="chk"><input type="checkbox" id="show-nb" checked> Watts-Hillandale (historic district)</label>
+    <label class="chk"><input type="checkbox" id="show-nb" checked> Neighbors: Watts-Hillandale, Walltown</label>
     <label class="chk"><input type="checkbox" id="show-police"> Police reports by block (90 days)</label>
     <ul class="legend" id="legend-police" hidden></ul>
     <ul class="legend" id="legend-pts"></ul>
@@ -229,7 +229,7 @@ map.on('load', async () => {
     map.on('click', 'nb-fill', (e) => {
       if (map.queryRenderedFeatures(e.point, { layers: ['parcel-fill'] }).length) return;
       const p = e.features[0].properties;
-      new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>${p.name}</b><br>${p.kind}<br><a href="${p.url}" target="_blank" rel="noopener">City ordinance</a><br><span style="color:#666">Historic-district boundary; the neighborhood association's area may differ.</span>`).addTo(map);
+      new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<b>${p.name}</b><br>${p.kind}<br><a href="${p.url}" target="_blank" rel="noopener">${p.link}</a><br><span style="color:#666">${p.note}</span>`).addTo(map);
     });
   } else {
     document.getElementById('show-nb').closest('label').hidden = true;
